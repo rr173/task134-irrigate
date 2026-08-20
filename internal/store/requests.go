@@ -143,6 +143,14 @@ func (s *Store) InsertGateSchedule(ctx context.Context, gs model.GateSchedule) e
 	return err
 }
 
+// UpdateGateSchedule changes the derived opening target while preserving the
+// request window and gate identity.
+func (s *Store) UpdateGateSchedule(ctx context.Context, gs model.GateSchedule) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE gate_schedules SET open_at=?,close_at=?,target_opening=? WHERE id=?`,
+		gs.OpenAt, gs.CloseAt, gs.TargetOpening, gs.ID)
+	return err
+}
+
 // ListGateSchedules returns all schedules, optionally filtered by gate or request.
 func (s *Store) ListGateSchedules(ctx context.Context, gateID, requestID string) ([]model.GateSchedule, error) {
 	q := `SELECT id,request_id,gate_id,open_at,close_at,target_opening FROM gate_schedules`

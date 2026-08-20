@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"task134-irrigate/internal/canalnet"
+	"task134-irrigate/internal/gate"
 	"task134-irrigate/internal/hydraulics"
 	"task134-irrigate/internal/model"
 	"task134-irrigate/internal/priority"
@@ -98,6 +99,39 @@ func (s *Service) RunCurtailment(ctx context.Context, in CurtailInput) (model.Cu
 			req.ReleaseFlow = hydraulics.ReleaseFlow(path, req.ActualFlow)
 			if err := st.UpdateDeliveryRequest(ctx, req); err != nil {
 				return err
+			}
+			profile := hydraulics.Profile(path, req.ActualFlow)
+			gates, err := st.ListGates(ctx)
+			if err != nil {
+				return err
+			}
+			gateByID := map[string]model.Gate{}
+			for _, g := range gates {
+				gateByID[g.ID] = g
+			}
+			schedules, err := st.ListGateSchedules(ctx, "", req.ID)
+			if err != nil {
+				return err
+			}
+			for _, gs := range schedules {
+				g, ok := gateByID[gs.GateID]
+				if !ok {
+					continue
+				}
+				for i, r := range path {
+					if r.FromNode != g.NodeID {
+						continue
+					}
+					target, ok := gate.OpeningForFlow(g, profile[i].Upstream)
+					if !ok {
+						return fmt.Errorf("%w: gate %s cannot pass curtailed flow", model.ErrCapacity, g.ID)
+					}
+					gs.TargetOpening = target
+					if err := st.UpdateGateSchedule(ctx, gs); err != nil {
+						return err
+					}
+					break
+				}
 			}
 		}
 		return nil

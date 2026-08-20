@@ -19,24 +19,24 @@ import (
 type RequestInput struct {
 	WaterRightID  string `json:"water_right_id"`
 	RequestedFlow int64  `json:"requested_flow"`
-	Duration       int64  `json:"duration"`
-	WantStart      int64  `json:"want_start"`
+	Duration      int64  `json:"duration"`
+	WantStart     int64  `json:"want_start"`
 }
 
 // ScheduleResult is returned by SubmitDeliveryRequest.
 type ScheduleResult struct {
-	Request   model.DeliveryRequest  `json:"request"`
-	Schedules []model.GateSchedule   `json:"schedules"`
-	Path      []string               `json:"path"`
-	ReachFlows []ReachFlowLine        `json:"reach_flows"`
+	Request    model.DeliveryRequest `json:"request"`
+	Schedules  []model.GateSchedule  `json:"schedules"`
+	Path       []string              `json:"path"`
+	ReachFlows []ReachFlowLine       `json:"reach_flows"`
 }
 
 // ReachFlowLine reports the per-reach flow contribution of one request.
 type ReachFlowLine struct {
 	ReachID    string `json:"reach_id"`
-	Flow       int64  `json:"flow"`        // L/s entering the reach upstream end
-	Loss       int64  `json:"loss"`        // L/s lost in this reach
-	Downstream int64  `json:"downstream"`  // L/s leaving downstream end
+	Flow       int64  `json:"flow"`       // L/s entering the reach upstream end
+	Loss       int64  `json:"loss"`       // L/s lost in this reach
+	Downstream int64  `json:"downstream"` // L/s leaving downstream end
 }
 
 // SubmitDeliveryRequest validates, schedules and atomically persists a request.
@@ -87,7 +87,7 @@ func (s *Service) SubmitDeliveryRequest(ctx context.Context, in RequestInput) (S
 	prof := hydraulics.Profile(path, in.RequestedFlow)
 
 	// Capacity: each path reach's upstream flow plus already-active flow must fit.
-	activeReaches, err := s.activeReachFlows(ctx, now)
+	activeReaches, err := s.reservedReachFlows(ctx, openAt, openAt+in.Duration)
 	if err != nil {
 		return ScheduleResult{}, err
 	}
@@ -156,17 +156,17 @@ func (s *Service) SubmitDeliveryRequest(ctx context.Context, in RequestInput) (S
 		ID:            idlib.New("req"),
 		WaterRightID:  in.WaterRightID,
 		RequestedFlow: in.RequestedFlow,
-		Duration:       in.Duration,
-		WantStart:      in.WantStart,
-		State:          model.StateScheduled,
-		ActualFlow:     in.RequestedFlow,
-		FulfillmentBp:  10000,
-		ReleaseFlow:    releaseFlow,
-		ArrivalAt:      in.WantStart, // openAt + travelTime == wantStart
-		ScheduledAt:    openAt,
-		RampStart:      rampStart,
-		TravelTime:     travelTime,
-		PathReaches:    joinPath(pathIDs(path)),
+		Duration:      in.Duration,
+		WantStart:     in.WantStart,
+		State:         model.StateScheduled,
+		ActualFlow:    in.RequestedFlow,
+		FulfillmentBp: 10000,
+		ReleaseFlow:   releaseFlow,
+		ArrivalAt:     in.WantStart, // openAt + travelTime == wantStart
+		ScheduledAt:   openAt,
+		RampStart:     rampStart,
+		TravelTime:    travelTime,
+		PathReaches:   joinPath(pathIDs(path)),
 	}
 	for i := range schedules {
 		schedules[i].RequestID = req.ID
@@ -308,6 +308,49 @@ func (s *Service) activeReachFlows(ctx context.Context, t int64) (map[string]int
 		// A request contributes flow only while its gate is open
 		// [scheduled_at, close_at]. close_at = scheduled_at + duration.
 		if t < req.ScheduledAt || t >= req.ScheduledAt+req.Duration {
+			continue
+		}
+		ids := store.PathReachIDs(req.PathReaches)
+		path := make([]model.Reach, 0, len(ids))
+		for _, id := range ids {
+			r, ok := net.Reach(id)
+			if !ok {
+				continue
+			}
+			path = append(path, r)
+		}
+		prof := hydraulics.Profile(path, req.ActualFlow)
+		for i, r := range path {
+			out[r.ID] += prof[i].Upstream
+		}
+	}
+	return out, nil
+}
+
+// reservedReachFlows sums requests whose release windows overlap [start,end).
+// Scheduling must reserve future capacity as well as capacity already flowing
+// at the current clock instant.
+func (s *Service) reservedReachFlows(ctx context.Context, start, end int64) (map[string]int64, error) {
+	requests, err := s.store.ListDeliveryRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reaches, err := s.store.ListReaches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	net, err := canalnet.Build(reaches)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, req := range requests {
+		if !req.State.IsActive() || req.ActualFlow <= 0 {
+			continue
+		}
+		reqStart := req.ScheduledAt
+		reqEnd := req.ScheduledAt + req.Duration
+		if reqStart >= end || reqEnd <= start {
 			continue
 		}
 		ids := store.PathReachIDs(req.PathReaches)

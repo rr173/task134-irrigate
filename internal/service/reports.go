@@ -28,8 +28,8 @@ func (s *Service) ReconcileAll(ctx context.Context) (*recovery.Report, error) {
 // ReachFlowReport is the current flow in a reach and its loss.
 type ReachFlowReport struct {
 	ReachID string `json:"reach_id"`
-	Flow    int64  `json:"flow"`   // L/s upstream inflow
-	Loss    int64  `json:"loss"`   // L/s conveyance loss
+	Flow    int64  `json:"flow"`    // L/s upstream inflow
+	Loss    int64  `json:"loss"`    // L/s conveyance loss
 	Outflow int64  `json:"outflow"` // L/s downstream outflow
 }
 
@@ -85,8 +85,8 @@ func (s *Service) GetDeliveryRecord(ctx context.Context, requestID string) (mode
 // GateScheduleReport is a gate's schedule and derived opening/state at now.
 type GateScheduleReport struct {
 	model.GateSchedule
-	Opening int64 `json:"opening"` // 0-100, derived at now
-	State   string `json:"state"`  // derived GateState
+	Opening int64  `json:"opening"` // 0-100, derived at now
+	State   string `json:"state"`   // derived GateState
 }
 
 // GateSchedules lists schedules, optionally filtered by gate or request.
@@ -133,6 +133,13 @@ func (s *Service) Clock(ctx context.Context) (int64, error) {
 
 // SetClock sets the simulation clock (test/admin hook).
 func (s *Service) SetClock(ctx context.Context, t int64) error {
+	current, err := s.store.GetClock(ctx)
+	if err != nil {
+		return err
+	}
+	if t < current {
+		return model.ErrBadValue
+	}
 	if err := s.store.SetClock(ctx, t); err != nil {
 		return err
 	}

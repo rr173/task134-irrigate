@@ -15,13 +15,13 @@ import (
 
 // AdvanceResult summarises one clock advance.
 type AdvanceResult struct {
-	From        int64                  `json:"from"`
-	To          int64                  `json:"to"`
-	Transitions []TransitionLine       `json:"transitions"`
-	Storage     int64                  `json:"storage"`
-	Release     int64                  `json:"release"`
-	StorageOK   bool                   `json:"storage_ok"`
-	Quality     []model.QualityResult  `json:"quality"`
+	From        int64                 `json:"from"`
+	To          int64                 `json:"to"`
+	Transitions []TransitionLine      `json:"transitions"`
+	Storage     int64                 `json:"storage"`
+	Release     int64                 `json:"release"`
+	StorageOK   bool                  `json:"storage_ok"`
+	Quality     []model.QualityResult `json:"quality"`
 }
 
 // TransitionLine reports a request state change caused by advancing the clock.
@@ -86,7 +86,9 @@ func (s *Service) AdvanceClock(ctx context.Context, dt int64) (AdvanceResult, er
 			if newState == req.State {
 				continue
 			}
-			if !delivery.CanTransition(req.State, newState) {
+			if !delivery.CanTransition(req.State, newState) &&
+				!(req.State == model.StateScheduled &&
+					(newState == model.StateDelivering || newState == model.StateCompleted)) {
 				continue
 			}
 			transitions = append(transitions, TransitionLine{RequestID: req.ID, From: string(req.State), To: string(newState)})

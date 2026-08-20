@@ -18,9 +18,9 @@ var transitions = map[model.RequestState]map[model.RequestState]struct{}{
 	},
 	model.StateReleasing: {
 		model.StateDelivering: {},
-		model.StateCancelled: {},
-		model.StateCurtailed: {},
-		model.StateCompleted: {},
+		model.StateCancelled:  {},
+		model.StateCurtailed:  {},
+		model.StateCompleted:  {},
 	},
 	model.StateDelivering: {
 		model.StateCompleted: {},

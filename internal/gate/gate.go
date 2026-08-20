@@ -67,7 +67,25 @@ func LeadTime(g model.Gate, target int64) int64 {
 // current clock. OPENING during [rampStart, openAt), OPEN during [openAt,
 // closeAt), CLOSING during [closeAt, closeAt+ramp), else CLOSED.
 func StateAt(g model.Gate, rampStart, openAt, closeAt, now int64) model.GateState {
-	steps := LeadTime(g, closeAt) // closing takes the same ramp as opening to 0
+	steps := LeadTime(g, closeAt) // legacy window helper without a target opening
+	closeEnd := closeAt + steps
+	switch {
+	case now >= openAt && now < closeAt:
+		return model.GateOpen
+	case now >= rampStart && now < openAt:
+		return model.GateOpening
+	case now >= closeAt && now < closeEnd:
+		return model.GateClosing
+	default:
+		return model.GateClosed
+	}
+}
+
+// StateAtTarget derives a gate state when the scheduled target opening is
+// known. Closing then uses the same number of ramp steps that was required to
+// reach that target, rather than treating the close timestamp as an opening.
+func StateAtTarget(g model.Gate, rampStart, openAt, closeAt, targetOpening, now int64) model.GateState {
+	steps := LeadTime(g, targetOpening)
 	closeEnd := closeAt + steps
 	switch {
 	case now >= openAt && now < closeAt:

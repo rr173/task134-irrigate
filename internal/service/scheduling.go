@@ -19,24 +19,24 @@ import (
 type RequestInput struct {
 	WaterRightID  string `json:"water_right_id"`
 	RequestedFlow int64  `json:"requested_flow"`
-	Duration       int64  `json:"duration"`
-	WantStart      int64  `json:"want_start"`
+	Duration      int64  `json:"duration"`
+	WantStart     int64  `json:"want_start"`
 }
 
 // ScheduleResult is returned by SubmitDeliveryRequest.
 type ScheduleResult struct {
-	Request   model.DeliveryRequest  `json:"request"`
-	Schedules []model.GateSchedule   `json:"schedules"`
-	Path      []string               `json:"path"`
-	ReachFlows []ReachFlowLine        `json:"reach_flows"`
+	Request    model.DeliveryRequest `json:"request"`
+	Schedules  []model.GateSchedule  `json:"schedules"`
+	Path       []string              `json:"path"`
+	ReachFlows []ReachFlowLine       `json:"reach_flows"`
 }
 
 // ReachFlowLine reports the per-reach flow contribution of one request.
 type ReachFlowLine struct {
 	ReachID    string `json:"reach_id"`
-	Flow       int64  `json:"flow"`        // L/s entering the reach upstream end
-	Loss       int64  `json:"loss"`        // L/s lost in this reach
-	Downstream int64  `json:"downstream"`  // L/s leaving downstream end
+	Flow       int64  `json:"flow"`       // L/s entering the reach upstream end
+	Loss       int64  `json:"loss"`       // L/s lost in this reach
+	Downstream int64  `json:"downstream"` // L/s leaving downstream end
 }
 
 // SubmitDeliveryRequest validates, schedules and atomically persists a request.
@@ -110,6 +110,19 @@ func (s *Service) SubmitDeliveryRequest(ctx context.Context, in RequestInput) (S
 	if !reservoir.CanRelease(res, releaseFlow) {
 		return ScheduleResult{}, fmt.Errorf("%w: release %d > max %d", model.ErrCapacity, releaseFlow, res.MaxReleaseRate)
 	}
+	activeNow, err := s.store.ListActiveRequests(ctx)
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	var aggregateRelease int64
+	for _, active := range activeNow {
+		if now >= active.ScheduledAt && now < active.ScheduledAt+active.Duration {
+			aggregateRelease += active.ReleaseFlow
+		}
+	}
+	if aggregateRelease+releaseFlow > res.MaxReleaseRate {
+		return ScheduleResult{}, fmt.Errorf("%w: aggregate release %d > max %d", model.ErrCapacity, aggregateRelease+releaseFlow, res.MaxReleaseRate)
+	}
 
 	// Per-gate target openings and ramp lead. A gate at node N controls the
 	// flow entering the reach whose from_node is N.
@@ -156,17 +169,17 @@ func (s *Service) SubmitDeliveryRequest(ctx context.Context, in RequestInput) (S
 		ID:            idlib.New("req"),
 		WaterRightID:  in.WaterRightID,
 		RequestedFlow: in.RequestedFlow,
-		Duration:       in.Duration,
-		WantStart:      in.WantStart,
-		State:          model.StateScheduled,
-		ActualFlow:     in.RequestedFlow,
-		FulfillmentBp:  10000,
-		ReleaseFlow:    releaseFlow,
-		ArrivalAt:      in.WantStart, // openAt + travelTime == wantStart
-		ScheduledAt:    openAt,
-		RampStart:      rampStart,
-		TravelTime:     travelTime,
-		PathReaches:    joinPath(pathIDs(path)),
+		Duration:      in.Duration,
+		WantStart:     in.WantStart,
+		State:         model.StateScheduled,
+		ActualFlow:    in.RequestedFlow,
+		FulfillmentBp: 10000,
+		ReleaseFlow:   releaseFlow,
+		ArrivalAt:     in.WantStart, // openAt + travelTime == wantStart
+		ScheduledAt:   openAt,
+		RampStart:     rampStart,
+		TravelTime:    travelTime,
+		PathReaches:   joinPath(pathIDs(path)),
 	}
 	for i := range schedules {
 		schedules[i].RequestID = req.ID

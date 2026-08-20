@@ -9,24 +9,26 @@ package recovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
 	"task134-irrigate/internal/canalnet"
 	"task134-irrigate/internal/delivery"
 	"task134-irrigate/internal/hydraulics"
+	"task134-irrigate/internal/idlib"
 	"task134-irrigate/internal/model"
 	"task134-irrigate/internal/store"
 )
 
 // Report summarises a reconcile pass.
 type Report struct {
-	ActiveRequests   int               `json:"active_requests"`
-	StateChanges     map[string]string `json:"state_changes"` // request id -> new state
-	ReachFlows       map[string]int64  `json:"reach_flows"`   // reach id -> L/s
-	ReservoirStorage int64             `json:"reservoir_storage"`       // recomputed
-	StoredStorage    int64             `json:"stored_storage"`          // snapshot
-	StorageMatch     bool              `json:"storage_match"`
+	ActiveRequests   int                   `json:"active_requests"`
+	StateChanges     map[string]string     `json:"state_changes"`     // request id -> new state
+	ReachFlows       map[string]int64      `json:"reach_flows"`       // reach id -> L/s
+	ReservoirStorage int64                 `json:"reservoir_storage"` // recomputed
+	StoredStorage    int64                 `json:"stored_storage"`    // snapshot
+	StorageMatch     bool                  `json:"storage_match"`
 	MassBalance      []model.QualityResult `json:"mass_balance"`
 }
 
@@ -149,6 +151,22 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) (*Report, error) {
 		if err := r.store.UpdateDeliveryRequest(ctx, req); err != nil {
 			return nil, fmt.Errorf("reconcile: update request: %w", err)
 		}
+		if newState == model.StateCompleted {
+			// A request can cross its delivery window while the process is down.
+			// Reconcile must perform the same settlement side effects as a normal
+			// clock advance, while remaining safe to run repeatedly.
+			if _, recErr := r.store.GetDeliveryRecord(ctx, req.ID); errors.Is(recErr, model.ErrNotFound) {
+				rec := recoveredRecord(req)
+				if err := r.store.UpsertDeliveryRecord(ctx, rec); err != nil {
+					return nil, fmt.Errorf("reconcile: delivery record: %w", err)
+				}
+				if err := r.store.AddUsed(ctx, req.WaterRightID, rec.Delivered); err != nil {
+					return nil, fmt.Errorf("reconcile: water-right usage: %w", err)
+				}
+			} else if recErr != nil {
+				return nil, fmt.Errorf("reconcile: delivery record lookup: %w", recErr)
+			}
+		}
 		// Accumulate per-reach flow contributions.
 		flows := hydraulics.FlowEntering(path, req.ActualFlow)
 		for i, p := range path {
@@ -186,7 +204,10 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) (*Report, error) {
 func recomputeStorage(res model.Reservoir, requests []model.DeliveryRequest, clock int64) int64 {
 	// Build the set of breakpoints.
 	bp := map[int64]struct{}{0: {}, clock: {}}
-	type window struct{ start, end int64; release int64 }
+	type window struct {
+		start, end int64
+		release    int64
+	}
 	var windows []window
 	for _, req := range requests {
 		// Exclude only never-released requests: cancelled, or curtailed to
@@ -280,4 +301,21 @@ func absInt(x int64) int64 {
 		return -x
 	}
 	return x
+}
+
+func recoveredRecord(req model.DeliveryRequest) model.DeliveryRecord {
+	delivered := req.ActualFlow * req.Duration
+	losses := (req.ReleaseFlow - req.ActualFlow) * req.Duration
+	if losses < 0 {
+		losses = 0
+	}
+	return model.DeliveryRecord{
+		ID:            idlib.New("rec"),
+		RequestID:     req.ID,
+		Delivered:     delivered,
+		Losses:        losses,
+		StartAt:       req.ArrivalAt,
+		EndAt:         req.ArrivalAt + req.Duration,
+		FulfillmentBp: req.FulfillmentBp,
+	}
 }

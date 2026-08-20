@@ -60,18 +60,21 @@ func (s *Service) RunCurtailment(ctx context.Context, in CurtailInput) (model.Cu
 
 	// Persist per-request updates in one tx.
 	err = s.store.WithTx(ctx, func(st *store.Store) error {
+		// A single water right may have several active requests. Keep the
+		// request queue per right so duplicate right IDs in Allocate's output
+		// are applied to distinct requests in the same stable order.
+		requestQueues := map[string][]model.DeliveryRequest{}
+		for _, req := range active {
+			wr := rightCache[req.ID]
+			requestQueues[wr.ID] = append(requestQueues[wr.ID], req)
+		}
 		for _, line := range res.Lines {
-			// Find the active request for this water right.
-			var req model.DeliveryRequest
-			for _, a := range active {
-				if rightCache[a.ID].ID == line.WaterRightID {
-					req = a
-					break
-				}
-			}
-			if req.ID == "" {
+			queue := requestQueues[line.WaterRightID]
+			if len(queue) == 0 {
 				continue
 			}
+			req := queue[0]
+			requestQueues[line.WaterRightID] = queue[1:]
 			req.ActualFlow = line.ActualFlow
 			req.FulfillmentBp = line.FulfillmentBp
 			if line.ActualFlow <= 0 {

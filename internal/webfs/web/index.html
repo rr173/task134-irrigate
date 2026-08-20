@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>灌区配水调度引擎</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>🌊 灌区配水调度引擎</h1>
+    <p>水库 · 渠道网络 · 闸门 · 水权 · 配水请求 · 先占优先权削减</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. 建立水库</h2>
+      <div class="grid">
+        <label>库容(L)<input id="cap" type="number" value="100000000"></label>
+        <label>初始蓄量(L)<input id="storage" type="number" value="80000000"></label>
+        <label>最低蓄量(L)<input id="minpool" type="number" value="10000000"></label>
+        <label>最大下泄(L/s)<input id="maxrel" type="number" value="50000"></label>
+        <label>入流(L/s)<input id="inflow" type="number" value="2000"></label>
+        <label>损失率(bp)<input id="lossbp" type="number" value="0"></label>
+      </div>
+      <button id="btnRes">建立水库</button>
+      <pre id="resOut" class="out"></pre>
+    </section>
+
+    <section class="card">
+      <h2>2. 渠道网络 / 闸门 / 取水口 / 水权</h2>
+      <p class="hint">下游节点必须是已存在或将被创建的节点；首段上游节点固定为 <code>RESERVOIR_OUTLET</code>。</p>
+      <div class="grid">
+        <label>渠段ID<input id="rchId" type="text" placeholder="留空自动"></label>
+        <label>上游节点<input id="fromN" type="text" value="RESERVOIR_OUTLET"></label>
+        <label>下游节点<input id="toN" type="text"></label>
+        <label>长度(m)<input id="len" type="number" value="2000"></label>
+        <label>容量(L/s)<input id="cap2" type="number" value="50000"></label>
+        <label>流速(mm/s)<input id="vel" type="number" value="1000"></label>
+        <label>渗漏(bp/km)<input id="seep" type="number" value="50"></label>
+        <label>蒸发(bp/km)<input id="evap" type="number" value="10"></label>
+      </div>
+      <button id="btnReach">添加渠段</button>
+      <button id="btnNet" class="ghost">查看渠网</button>
+
+      <div class="grid" style="margin-top:1rem">
+        <label>闸门节点<input id="gNode" type="text"></label>
+        <label>最大开度<input id="gMax" type="number" value="100"></label>
+        <label>最小开度<input id="gMin" type="number" value="0"></label>
+        <label>变化率(%/s)<input id="gRamp" type="number" value="20"></label>
+        <label>泄流系数(L/s@100%)<input id="gCoef" type="number" value="60000"></label>
+      </div>
+      <button id="btnGate">添加闸门</button>
+
+      <div class="grid" style="margin-top:1rem">
+        <label>取水口所在渠段ID<input id="tReach" type="text"></label>
+      </div>
+      <button id="btnTurn">添加取水口</button>
+
+      <div class="grid" style="margin-top:1rem">
+        <label>持有人<input id="wrHolder" type="text" value="农场A"></label>
+        <label>优先级(小=先占)<input id="wrPrio" type="number" value="1"></label>
+        <label>季节配额(L)<input id="wrCap" type="number" value="30000000"></label>
+        <label>取水口ID<input id="wrTurn" type="text"></label>
+      </div>
+      <button id="btnWR">登记水权</button>
+      <pre id="netOut" class="out"></pre>
+    </section>
+
+    <section class="card">
+      <h2>3. 提交配水请求并调度</h2>
+      <div class="grid">
+        <label>水权ID<input id="reqWR" type="text"></label>
+        <label>请求流量(L/s)<input id="reqFlow" type="number" value="5000"></label>
+        <label>持续时长(s)<input id="reqDur" type="number" value="3600"></label>
+        <label>期望开始(s)<input id="reqStart" type="number"></label>
+      </div>
+      <button id="btnReq">提交请求</button>
+      <pre id="reqOut" class="out"></pre>
+    </section>
+
+    <section class="card">
+      <h2>4. 推进时钟 / 削减 / 对账</h2>
+      <div class="grid">
+        <label>推进秒数<input id="advDt" type="number" value="3600"></label>
+        <label>削减可用流量(L/s)<input id="cutAvail" type="number" value="4000"></label>
+      </div>
+      <button id="btnAdv">推进时钟</button>
+      <button id="btnCut">运行削减</button>
+      <button id="btnRecon" class="ghost">ReconcileAll</button>
+      <pre id="advOut" class="out"></pre>
+    </section>
+
+    <section class="card">
+      <h2>5. 渠段流量 / 损失</h2>
+      <button id="btnFlow" class="ghost">刷新渠段流量</button>
+      <pre id="flowOut" class="out"></pre>
+    </section>
+  </main>
+
+  <footer><span id="clockBadge">时钟: -</span></footer>
+  <script src="app.js"></script>
+</body>
+</html>

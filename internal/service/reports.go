@@ -28,8 +28,8 @@ func (s *Service) ReconcileAll(ctx context.Context) (*recovery.Report, error) {
 // ReachFlowReport is the current flow in a reach and its loss.
 type ReachFlowReport struct {
 	ReachID string `json:"reach_id"`
-	Flow    int64  `json:"flow"`   // L/s upstream inflow
-	Loss    int64  `json:"loss"`   // L/s conveyance loss
+	Flow    int64  `json:"flow"`    // L/s upstream inflow
+	Loss    int64  `json:"loss"`    // L/s conveyance loss
 	Outflow int64  `json:"outflow"` // L/s downstream outflow
 }
 
@@ -85,8 +85,8 @@ func (s *Service) GetDeliveryRecord(ctx context.Context, requestID string) (mode
 // GateScheduleReport is a gate's schedule and derived opening/state at now.
 type GateScheduleReport struct {
 	model.GateSchedule
-	Opening int64 `json:"opening"` // 0-100, derived at now
-	State   string `json:"state"`  // derived GateState
+	Opening int64  `json:"opening"` // 0-100, derived at now
+	State   string `json:"state"`   // derived GateState
 }
 
 // GateSchedules lists schedules, optionally filtered by gate or request.
@@ -111,10 +111,22 @@ func (s *Service) GateSchedules(ctx context.Context, gateID, requestID string) (
 		// stored target to derive state.
 		rampStart := gs.OpenAt - gate.LeadTime(g, gs.TargetOpening)
 		st := gate.StateAt(g, rampStart, gs.OpenAt, gs.CloseAt, now)
-		// Opening at now: 0 outside [open_at, close_at), target within.
+		// Derive the actual opening throughout both ramp windows instead of
+		// jumping from zero to the target at open_at.
 		opening := int64(0)
-		if now >= gs.OpenAt && now < gs.CloseAt {
+		switch {
+		case now >= rampStart && now < gs.OpenAt:
+			opening = (now - rampStart) * g.RampRate
+			if opening > gs.TargetOpening {
+				opening = gs.TargetOpening
+			}
+		case now >= gs.OpenAt && now < gs.CloseAt:
 			opening = gs.TargetOpening
+		case now >= gs.CloseAt:
+			opening = gs.TargetOpening - (now-gs.CloseAt)*g.RampRate
+			if opening < 0 {
+				opening = 0
+			}
 		}
 		out = append(out, GateScheduleReport{GateSchedule: gs, Opening: opening, State: string(st)})
 	}
